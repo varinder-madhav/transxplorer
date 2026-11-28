@@ -15024,6 +15024,11 @@ tx_text_upload <- function(path, name) {
   out <- tempfile(fileext = ".txt"); writeLines(iconv(txt, "latin1", "UTF-8"), out); out
 }
 
+# A single-choice input as a plain string: "" when the browser has not sent it yet (for example in the first
+# seconds of a session, or when a menu was never drawn), so comparisons such as `x == "limma"` give FALSE
+# instead of ending the session ('argument is of length zero', TX-20261128-352744).
+tx_in <- function(x) if (length(x) == 0 || is.na(x[1])) "" else as.character(x[1])
+
 # Base-graphics margins (in lines), shrunk to fit the plot: wide fixed margins for long pathway
 # names end the session with 'figure margins too large' when the plot area is narrow, e.g. a small
 # window or a phone (TX-20261111-3d273d). Margins may use up to 60% of the width and height.
@@ -42560,7 +42565,7 @@ server <- function(input, output, session) {
     if (!is.null(input$grn_standalone_regulation_filter) &&
         input$grn_standalone_regulation_filter != "all") {
 
-      filter_type <- input$grn_standalone_regulation_filter
+      filter_type <- tx_in(input$grn_standalone_regulation_filter)
 
       if (filter_type == "high" && "confidence" %in% colnames(regs)) {
         regs <- regs[regs$confidence > 0.8, ]
@@ -43568,7 +43573,7 @@ server <- function(input, output, session) {
     
     # Apply node filter if specified
     if (!is.null(input$grn_standalone_node_filter) && input$grn_standalone_node_filter != "all") {
-      filter_type <- input$grn_standalone_node_filter
+      filter_type <- tx_in(input$grn_standalone_node_filter)
       
       if (filter_type == "tfs") {
         keep_nodes <- nodes$id[nodes$group == "tf"]
@@ -44169,7 +44174,7 @@ server <- function(input, output, session) {
   # })
   
   observe({
-    organism <- input$ppi_standalone_organism
+    organism <- tx_in(input$ppi_standalone_organism)
     
     # Hide/show drug targets tab based on organism
     # This requires shinyjs
@@ -51965,7 +51970,7 @@ document.addEventListener("DOMContentLoaded", function() {
   
   observeEvent(input$deg_package_main, {
     
-    package <- input$deg_package_main
+    package <- tx_in(input$deg_package_main)
     
     if (package == "edgeR") {
       norm_choices <- c(
@@ -55327,7 +55332,7 @@ document.addEventListener("DOMContentLoaded", function() {
     sample_names <- colnames(rv_deg_main$raw_counts)
     
     # Determine which method was used
-    active_tab <- input$group_assignment_method
+    active_tab <- tx_in(input$group_assignment_method)
     
     if (active_tab == "manual") {
       # === MANUAL ASSIGNMENT LOGIC (existing code) ===
@@ -61932,7 +61937,7 @@ document.addEventListener("DOMContentLoaded", function() {
           dplyr::filter(Description %in% network_selected_pathways())
       } else {
         # Sort and take top N with proper column name handling
-        sort_col <- input$network_sort_by
+        sort_col <- tx_in(input$network_sort_by)
         
         filtered <- tryCatch({
           if (sort_col == "NES") {
@@ -63897,7 +63902,7 @@ document.addEventListener("DOMContentLoaded", function() {
 
   # Dynamic normalization options based on analysis method
   output$tcga_norm_ui <- renderUI({
-    method <- input$analysis_method
+    method <- tx_in(input$analysis_method)
     
     if (method == "limma") {
       selectInput("normalization_method",
@@ -63924,7 +63929,7 @@ document.addEventListener("DOMContentLoaded", function() {
   
   # Dynamic help text for normalization
   output$norm_help_text <- renderText({
-    method <- input$analysis_method
+    method <- tx_in(input$analysis_method)
     
     if (method == "limma" || method == "edgeR") {
       "TMM is recommended for most RNA-seq data. RLE is robust to outliers."
@@ -66825,7 +66830,7 @@ document.addEventListener("DOMContentLoaded", function() {
   output$network_analysis_type_enhanced <- renderUI({
     req(input$organism_deg_main)
     
-    current_organism <- input$organism_deg_main
+    current_organism <- tx_in(input$organism_deg_main)
     
     analysis_choices <- if (current_organism == "human") {
       c("Drug-Target Interactions" = "drug_target",
@@ -77728,7 +77733,7 @@ document.addEventListener("DOMContentLoaded", function() {
     # But we should also check if current selection is still valid
     
     if (!is.null(input$network_analysis_type_systems)) {
-      current_selection <- input$network_analysis_type_systems
+      current_selection <- tx_in(input$network_analysis_type_systems)
       
       # If current selection is "deconv" but organism is not human, it will auto-reset
       if (current_selection == "deconv" && input$organism_deg_main != "human") {
@@ -80847,7 +80852,7 @@ document.addEventListener("DOMContentLoaded", function() {
     }
     
     # Combine enrichment data based on selection
-    if (selected_module == "all" || is.null(selected_module)) {
+    if (tx_in(selected_module) %in% c("", "all")) {
       # Combine all module enrichments
       combined <- do.call(rbind, lapply(names(module_enrichment), function(mod_name) {
         mod_data <- module_enrichment[[mod_name]]
@@ -80956,7 +80961,7 @@ document.addEventListener("DOMContentLoaded", function() {
     }
     
     # Combine enrichment data based on selection
-    if (selected_module == "all" || is.null(selected_module)) {
+    if (tx_in(selected_module) %in% c("", "all")) {
       combined <- do.call(rbind, lapply(names(module_enrichment), function(mod_name) {
         mod_data <- module_enrichment[[mod_name]]
         if (is.list(mod_data) && !is.data.frame(mod_data)) {
@@ -87574,7 +87579,7 @@ document.addEventListener("DOMContentLoaded", function() {
         incProgress(0.5, detail = "Processing results...")
         
         # Check which analysis type we just completed
-        current_analysis_type <- input$network_analysis_type_systems
+        current_analysis_type <- tx_in(input$network_analysis_type_systems)
         
         # Special handling for analyses that manage their own results storage
         if (current_analysis_type == "grn") {
@@ -101656,10 +101661,10 @@ document.addEventListener("DOMContentLoaded", function() {
       req(rv_ppi_standalone$results$module_enrichment)
       
       module_enrichment <- rv_ppi_standalone$results$module_enrichment
-      selected_module <- input$ppi_module_select
+      selected_module <- tx_in(input$ppi_module_select)
       
       # Get the data (same logic as the plot)
-      if (selected_module == "all" || is.null(selected_module)) {
+      if (tx_in(selected_module) %in% c("", "all")) {
         combined <- do.call(rbind, lapply(names(module_enrichment), function(mod_name) {
           mod_data <- module_enrichment[[mod_name]]
           if (!is.null(mod_data) && is.data.frame(mod_data) && nrow(mod_data) > 0) {
@@ -101714,9 +101719,9 @@ document.addEventListener("DOMContentLoaded", function() {
       req(rv_ppi_standalone$results$module_enrichment)
       
       module_enrichment <- rv_ppi_standalone$results$module_enrichment
-      selected_module <- input$ppi_module_select
+      selected_module <- tx_in(input$ppi_module_select)
       
-      if (selected_module == "all" || is.null(selected_module)) {
+      if (tx_in(selected_module) %in% c("", "all")) {
         combined <- do.call(rbind, lapply(names(module_enrichment), function(mod_name) {
           mod_data <- module_enrichment[[mod_name]]
           if (!is.null(mod_data) && is.data.frame(mod_data) && nrow(mod_data) > 0) {
@@ -104074,7 +104079,7 @@ normalization = tcga_norm_method(),
           coldata <- tcga_rv$coldata
           
           n_genes <- input$tcga_heatmap_ngenes
-          selection_method <- input$tcga_heatmap_gene_selection
+          selection_method <- tx_in(input$tcga_heatmap_gene_selection)
           
           # Select genes based on method
           if (selection_method == "pvalue") {
