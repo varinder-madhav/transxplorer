@@ -15024,6 +15024,21 @@ tx_text_upload <- function(path, name) {
   out <- tempfile(fileext = ".txt"); writeLines(iconv(txt, "latin1", "UTF-8"), out); out
 }
 
+# Plot labels that must be unique (factor levels): duplicates get the regulation direction, then the database,
+# then a number, e.g. a pathway enriched among both up- and down-regulated genes.
+tx_unique_labels <- function(lab, regulation = NULL, database = NULL) {
+  lab <- as.character(lab)
+  extras <- list(if (!is.null(regulation)) ifelse(grepl("^up", regulation, ignore.case = TRUE), "up",
+                                                  ifelse(grepl("^down", regulation, ignore.case = TRUE), "down", as.character(regulation))),
+                 database)
+  for (extra in extras) {
+    dup <- lab %in% lab[duplicated(lab)]
+    if (!any(dup) || is.null(extra) || length(extra) != length(lab)) next
+    lab[dup] <- paste0(lab[dup], " (", extra[dup], ")")
+  }
+  make.unique(lab, sep = " #")
+}
+
 # A single-choice input as a plain string: "" when the browser has not sent it yet (for example in the first
 # seconds of a session, or when a menu was never drawn), so comparisons such as `x == "limma"` give FALSE
 # instead of ending the session ('argument is of length zero', TX-20261128-352744).
@@ -62556,9 +62571,12 @@ document.addEventListener("DOMContentLoaded", function() {
         GeneRatio = Count / TotalGenes,
         PercentDysregulated = GeneRatio * 100,
         neg_log_p = -log10(Adjusted.P.value),
-        Term_Display = stringr::str_wrap(gsub("_", " ", Term), width = 50),
-        Description_wrapped = factor(Term_Display, levels = rev(Term_Display))
+        Term_Display = stringr::str_wrap(gsub("_", " ", Term), width = 50)
       )
+    # The same pathway can be significant for up- and for down-regulated genes (or in two databases);
+    # label the copies so the bars stay distinct (TX-20261202-63e140)
+    plot_data$Term_Display <- tx_unique_labels(plot_data$Term_Display, plot_data$Regulation, plot_data$Database)
+    plot_data$Description_wrapped <- factor(plot_data$Term_Display, levels = rev(plot_data$Term_Display))
 
     if (nrow(plot_data) == 0) {
       return(ggplot() +
@@ -62648,9 +62666,12 @@ document.addEventListener("DOMContentLoaded", function() {
         GeneRatio = Count / TotalGenes,
         PercentDysregulated = GeneRatio * 100,
         neg_log_p = -log10(Adjusted.P.value),
-        Term_Display = stringr::str_wrap(gsub("_", " ", Term), width = 45),
-        Description_wrapped = factor(Term_Display, levels = rev(Term_Display))
+        Term_Display = stringr::str_wrap(gsub("_", " ", Term), width = 45)
       )
+    # The same pathway can be significant for up- and for down-regulated genes (or in two databases);
+    # label the copies so the bars stay distinct (TX-20261202-63e140)
+    plot_data$Term_Display <- tx_unique_labels(plot_data$Term_Display, plot_data$Regulation, plot_data$Database)
+    plot_data$Description_wrapped <- factor(plot_data$Term_Display, levels = rev(plot_data$Term_Display))
 
     if (nrow(plot_data) == 0) {
       return(ggplot() +
@@ -62740,9 +62761,12 @@ document.addEventListener("DOMContentLoaded", function() {
           GeneRatio = Count / TotalGenes,
           PercentDysregulated = GeneRatio * 100,
           neg_log_p = -log10(Adjusted.P.value),
-          Term_Display = stringr::str_wrap(gsub("_", " ", Term), width = 45),
-          Description_wrapped = factor(Term_Display, levels = rev(Term_Display))
+          Term_Display = stringr::str_wrap(gsub("_", " ", Term), width = 45)
         )
+      # The same pathway can be significant for up- and for down-regulated genes (or in two databases);
+      # label the copies so the bars stay distinct (TX-20261202-63e140)
+      plot_data$Term_Display <- tx_unique_labels(plot_data$Term_Display, plot_data$Regulation, plot_data$Database)
+      plot_data$Description_wrapped <- factor(plot_data$Term_Display, levels = rev(plot_data$Term_Display))
 
       plot_type <- input$plot_type %||% "lollipop"
       color_scheme <- input$plot_color_scheme %||% "viridis"
