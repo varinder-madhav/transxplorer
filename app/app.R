@@ -177,7 +177,6 @@ load_deconvolution_packages <- function() {
   if (!exists("deconv_loaded", envir = .GlobalEnv)) {
     cat("Loading deconvolution packages...\n")
     suppressPackageStartupMessages({
-      library(immunedeconv)
       library(xCell)
       library(MCPcounter)
       library(EPIC)
@@ -29796,7 +29795,8 @@ tags$script(HTML("
           p("Everything needed to report and reproduce a TransXplorer analysis: software versions, reference genomes and annotations, database releases, the statistical methods and defaults each module uses, and the papers to cite. This page is generated live from the server."),
           downloadButton("download_methods_versions", "Download as text", class = "btn btn-primary"),
           br(), br(),
-          h4("Software"), DT::DTOutput("mv_software"), br(),
+          h4("Software"), DT::DTOutput("mv_software"),
+          p(class = "text-muted", style = "font-size: 0.9em; margin-top: 8px;", "TransXplorer's own code is MIT-licensed. Third-party components keep their own licences; VIPER (Columbia University) and EPIC (Ludwig Institute for Cancer Research) are licensed for non-commercial research use only."), br(),
           h4("Reference genomes and annotations (FASTQ processing)"), DT::DTOutput("mv_references"), br(),
           h4("Databases"), DT::DTOutput("mv_databases"), br(),
           h4("Methods and defaults"), DT::DTOutput("mv_methods"), br()
@@ -30841,26 +30841,28 @@ tx_methods_versions <- function() {
     data.frame(Component = "Bioconductor", Version = tryCatch(as.character(BiocManager::version()), error = function(e) "unknown"), Used_for = "Package release", Citation = "", stringsAsFactors = FALSE),
     pk("DESeq2", "DESeq2", "Differential expression", "Love et al. 2014, doi:10.1186/s13059-014-0550-8"),
     pk("edgeR", "edgeR", "Differential expression, normalisation", "Robinson et al. 2010, doi:10.1093/bioinformatics/btp616"),
-    pk("limma (voom)", "limma", "Differential expression", "Ritchie et al. 2015, doi:10.1093/nar/gkv007; Law et al. 2014, doi:10.1186/gb-2014-15-2-r29"),
-    pk("sva (ComBat-seq)", "sva", "Batch correction", "Zhang et al. 2020, doi:10.1093/nargab/lqaa078"),
+    pk("limma (voom)", "limma", "Differential expression; batch-effect removal for plots (removeBatchEffect)", "Ritchie et al. 2015, doi:10.1093/nar/gkv007; Law et al. 2014, doi:10.1186/gb-2014-15-2-r29"),
     pk("clusterProfiler", "clusterProfiler", "GO/KEGG/Reactome/WikiPathways enrichment", "Wu et al. 2021, doi:10.1016/j.xinn.2021.100141"),
     pk("fgsea", "fgsea", "GSEA (fgseaMultilevel)", "Korotkevich et al. 2016, doi:10.1101/060012"),
     pk("msigdbr", "msigdbr", "MSigDB gene sets for GSEA", "Liberzon et al. 2015, doi:10.1016/j.cels.2015.12.004"),
     pk("WGCNA", "WGCNA", "Co-expression networks", "Langfelder & Horvath 2008, doi:10.1186/1471-2105-9-559"),
     pk("dorothea", "dorothea", "TF-target regulons", "Garcia-Alonso et al. 2019, doi:10.1101/gr.240663.118"),
-    pk("viper", "viper", "TF activity inference", "Alvarez et al. 2016, doi:10.1038/ng.3593"),
+    pk("viper", "viper", "TF activity inference (licence: non-commercial research use only)", "Alvarez et al. 2016, doi:10.1038/ng.3593"),
     pk("igraph", "igraph", "Network metrics", "Csardi & Nepusz 2006"),
     pk("survival", "survival", "Kaplan-Meier, Cox models, log-rank", "Therneau, survival package; Kaplan & Meier 1958, doi:10.1080/01621459.1958.10501452"),
     pk("TCGAbiolinks", "TCGAbiolinks", "TCGA data", "Colaprico et al. 2016, doi:10.1093/nar/gkv1507"),
     pk("GEOquery", "GEOquery", "GEO import", "Davis & Meltzer 2007, doi:10.1093/bioinformatics/btm254"),
     pk("tximport", "tximport", "Salmon transcript-to-gene counts", "Soneson et al. 2015, doi:10.12688/f1000research.7563.2"),
-    pk("immunedeconv", "immunedeconv", "Cell-type deconvolution (xCell, MCP-counter, EPIC)", "Aran et al. 2017, doi:10.1186/s13059-017-1349-1; Becht et al. 2016, doi:10.1186/s13059-016-1070-5; Racle et al. 2017, doi:10.7554/eLife.26476"),
+    pk("xCell", "xCell", "Cell-type deconvolution", "Aran et al. 2017, doi:10.1186/s13059-017-1349-1"),
+    pk("MCP-counter", "MCPcounter", "Cell-type deconvolution", "Becht et al. 2016, doi:10.1186/s13059-016-1070-5"),
+    pk("EPIC", "EPIC", "Cell-type deconvolution (licence: academic non-commercial research use only)", "Racle et al. 2017, doi:10.7554/eLife.26476"),
     pk("shiny", "shiny", "Web application", "Chang et al., shiny package"),
     tl("HISAT2", "hisat2 --version 2>&1 | head -1", "Genome alignment", "Kim et al. 2019, doi:10.1038/s41587-019-0201-4"),
     tl("featureCounts (Subread)", "featureCounts -v 2>&1", "Read counting", "Liao et al. 2014, doi:10.1093/bioinformatics/btt656"),
     tl("Salmon", "salmon --version 2>&1", "Pseudo-alignment", "Patro et al. 2017, doi:10.1038/nmeth.4197"),
     tl("SAMtools", "samtools --version 2>&1 | head -1", "BAM sorting/indexing", "Li et al. 2009, doi:10.1093/bioinformatics/btp352"),
     tl("FastQC", "fastqc --version 2>&1", "Read quality control", "Andrews, FastQC (Babraham Bioinformatics)"),
+    tl("SRA Toolkit (fasterq-dump)", paste(file.path(Sys.getenv("TX_SRATOOLS_BIN", "/opt/sratoolkit/bin"), "fasterq-dump"), "--version 2>&1"), "Public runs from NCBI to FASTQ", "SRA Toolkit Development Team, https://github.com/ncbi/sra-tools"),
     data.frame(Component = "Trimmomatic", Version = "0.39", Used_for = "Adapter/quality trimming", Citation = "Bolger et al. 2014, doi:10.1093/bioinformatics/btu170", stringsAsFactors = FALSE)
   )
   hb <- "/srv/hisat2_indexes"; an <- "/srv/annotations"
@@ -30888,17 +30890,18 @@ tx_methods_versions <- function() {
   tcga_files <- list.files("/srv/tcga_precomputed", full.names = TRUE)
   databases <- data.frame(
     Database = c("STRING", "OpenTargets Platform", "DGIdb", "DoRothEA regulons", "MSigDB (via msigdbr)",
-                 "Enrichr gene-set libraries", "KEGG / Reactome / WikiPathways / GO", "TCGA", "GEO"),
+                 "Enrichr gene-set libraries", "KEGG / Reactome / WikiPathways / GO", "TCGA", "GEO", "TFLink regulons"),
     Release = c("v12.0 (local for human and mouse; API for other species)", "25.03 (local Parquet)", "v5 (live API)",
                 paste("dorothea", tx_pkg_version("dorothea"), "(dorothea_hs / dorothea_mm)"), paste("msigdbr", tx_pkg_version("msigdbr")),
                 enr_libs, "via clusterProfiler / organism annotation packages at the versions above",
                 if (length(tcga_files)) paste0("GDC harmonised data via TCGAbiolinks; precomputed files dated ", format(max(file.mtime(tcga_files)), "%Y-%m-%d")) else "GDC harmonised data via TCGAbiolinks",
-                "live NCBI GEO (GEOquery)"),
+                "live NCBI GEO (GEOquery)",
+                "tflink.net, downloaded on first use (rat, zebrafish, fly, C. elegans, yeast)"),
     Citation = c("Szklarczyk et al. 2023, doi:10.1093/nar/gkac1000", "Ochoa et al. 2023, doi:10.1093/nar/gkac1046",
                  "Cannon et al. 2024, doi:10.1093/nar/gkad1040", "Garcia-Alonso et al. 2019, doi:10.1101/gr.240663.118",
                  "Liberzon et al. 2015, doi:10.1016/j.cels.2015.12.004", "Kuleshov et al. 2016, doi:10.1093/nar/gkw377",
                  "Wu et al. 2021, doi:10.1016/j.xinn.2021.100141", "Colaprico et al. 2016, doi:10.1093/nar/gkv1507",
-                 "Davis & Meltzer 2007, doi:10.1093/bioinformatics/btm254"),
+                 "Davis & Meltzer 2007, doi:10.1093/bioinformatics/btm254", "Liska et al. 2022, doi:10.1093/database/baac083"),
     stringsAsFactors = FALSE)
   methods <- data.frame(
     Module = c("FASTQ processing", "FASTQ processing", "Differential expression", "Over-representation (Enrichr libraries)",
@@ -30913,7 +30916,7 @@ tx_methods_versions <- function() {
                "Primary tumour samples (type 01; 03 for LAML), one per patient; median split; Cox model with LOW as reference (HR = HIGH vs LOW); log-rank test",
                "Primary tumour vs Solid Tissue Normal tested by name in DESeq2, edgeR or limma-voom",
                "STRING edges deduplicated to one per unordered protein pair; 8 CytoHubba-style centralities",
-               "VIPER (method = scale, minsize = 4) on full DoRothEA regulons at the chosen confidence levels",
+               "VIPER (method = scale, minsize = 4) on DoRothEA regulons at the chosen confidence levels (human, mouse) or TFLink regulons (rat, zebrafish, fly, C. elegans, yeast)",
                "Failed conversions are reported as missing; no simulated data is ever substituted"),
     stringsAsFactors = FALSE)
   mv <- list(software = software, references = references, databases = databases, methods = methods,
@@ -30928,7 +30931,8 @@ tx_methods_versions_text <- function() {
   paste0("TransXplorer - Methods & Versions\nGenerated: ", mv$generated, " (https://transxplorer.org)\n\n",
          "SOFTWARE\n", fmt(mv$software), "\n\nREFERENCE GENOMES AND ANNOTATIONS\n", fmt(mv$references),
          "\n\nDATABASES\n", fmt(mv$databases), "\n\nMETHODS AND DEFAULTS\n", fmt(mv$methods),
-         "\n\nPlease cite TransXplorer and the tools and databases above that your analysis used.\n")
+         "\n\nPlease cite TransXplorer and the tools and databases above that your analysis used.\n",
+         "TransXplorer's own code is MIT-licensed. Third-party components keep their own licences; VIPER (Columbia University) and EPIC (Ludwig Institute for Cancer Research) are licensed for non-commercial research use only.\n")
 }
 
 convertGeneIDs <- function(gene_data, input_id_type, organism_db) {
