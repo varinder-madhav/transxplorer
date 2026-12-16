@@ -94,13 +94,20 @@ If you use TransXplorer in your research, please cite the bioRxiv preprint:
 
 > Verma VM, Oler E, Syed H, Han S, Berjanskii M, Mason AL, Wishart DS, Wong GK. TransXplorer: An automated translational discovery platform for RNA-seq data. *bioRxiv*. 2026. doi:[10.64898/2026.05.15.724657](https://doi.org/10.64898/2026.05.15.724657)
 
-A versioned source-code snapshot corresponding to the preprint is tagged at [`v0.1.0-preprint`](https://github.com/varinder-madhav/transxplorer/releases/tag/v0.1.0-preprint).
+Released versions are archived on Zenodo (all versions: [10.5281/zenodo.24483832](https://doi.org/10.5281/zenodo.24483832)). The snapshot corresponding to the preprint is tagged at [`v0.1.0-preprint`](https://github.com/varinder-madhav/transxplorer/releases/tag/v0.1.0-preprint).
 
 ---
 
 ## License
 
-MIT License — see [`LICENSE`](LICENSE). Free for academic and commercial use with attribution.
+TransXplorer's own source code is released under the MIT License — see [`LICENSE`](LICENSE).
+
+Third-party tools and databases that the server runs keep their own licences (listed with their versions on the server's *Methods & Versions* page). Two of them restrict commercial use:
+
+- **VIPER** (transcription factor activity) — Columbia University software licence, for use by non-profit and not-for-profit organisations;
+- **EPIC** (cell-type deconvolution) — Ludwig Institute for Cancer Research licence, for academic non-commercial research only.
+
+Commercial users need their own licences for these components, or should not use the TF-activity module and the EPIC deconvolution method.
 
 ---
 
@@ -135,4 +142,4 @@ Bug reports / feature requests: [GitHub Issues](https://github.com/varinder-madh
 
 ## Status
 
-Live production service since 2025. Manuscript under final-author review; bioRxiv preprint forthcoming. Active development.
+Live production service since 2025. Manuscript submitted; preprint on bioRxiv (see Citation). Active development.
