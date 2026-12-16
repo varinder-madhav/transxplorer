@@ -8,11 +8,11 @@ Yes. The platform at [https://transxplorer.org](https://transxplorer.org) is fre
 
 ### Can I use TransXplorer for commercial work?
 
-Yes. The code is MIT-licensed (see [`LICENSE`](../LICENSE)) and the hosted service is free for any use. We ask that you cite the paper (forthcoming on bioRxiv) in any publications.
+Partly. TransXplorer's own code is MIT-licensed (see [`LICENSE`](../LICENSE)), but two third-party components it runs are licensed for non-commercial use only: VIPER (transcription factor activity; Columbia University, non-profit users) and EPIC (cell-type deconvolution; Ludwig Institute for Cancer Research, academic non-commercial research). Commercial users need their own licences for these, or should not use the TF-activity module and the EPIC deconvolution method. All other modules use openly licensed software; see the server's *Methods & Versions* page. Please cite the preprint (see the README) in any publications.
 
 ### Will my data be private?
 
-Yes. Uploaded data is stored under a per-session run ID and is not visible to other users. Data is automatically purged after 7 days unless you save the run. The platform performs no telemetry or tracking beyond standard server logs (nginx access logs, retained 30 days).
+Yes. Uploaded data is stored under a per-session run ID and is not visible to other users. Data is automatically purged after 7 days unless you save the run. Besides standard server logs (nginx access logs, retained 30 days), the site records anonymous usage statistics with a self-hosted Umami instance (no cookies): page views and which analysis modules are used, never the content of your data.
 
 For sensitive data (e.g., protected health information, unpublished proprietary results), we strongly recommend running TransXplorer locally via Docker rather than uploading to the public service. Local installation gives you full data sovereignty.
 

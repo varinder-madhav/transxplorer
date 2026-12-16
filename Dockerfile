@@ -9,6 +9,9 @@ RUN R --version | grep "4.4.1"
 # Avoid interactive prompts
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Retry package downloads: Ubuntu mirrors are occasionally caught mid-sync ('File has unexpected size')
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+
 # Install system dependencies (matching your local environment)
 RUN apt-get update && apt-get install -y \
     # Health check requirement
@@ -89,7 +92,7 @@ RUN apt-get update && apt-get install -y \
     libncursesw5-dev \
     && cd /tmp && \
     wget https://github.com/samtools/samtools/releases/download/1.19/samtools-1.19.tar.bz2 && \
-    tar -xjf samtools-1.19.tar.bz2 && \
+    tar --no-same-owner -xjf samtools-1.19.tar.bz2 && \
     cd samtools-1.19 && \
     ./configure --prefix=/usr/local && \
     make && \
@@ -107,7 +110,7 @@ RUN cd /opt && \
 # Install Subread (includes featureCounts)
 RUN cd /tmp && \
     wget https://sourceforge.net/projects/subread/files/subread-2.0.6/subread-2.0.6-Linux-x86_64.tar.gz && \
-    tar -xzf subread-2.0.6-Linux-x86_64.tar.gz && \
+    tar --no-same-owner -xzf subread-2.0.6-Linux-x86_64.tar.gz && \
     mv subread-2.0.6-Linux-x86_64/bin/* /usr/local/bin/ && \
     rm -rf subread-2.0.6-Linux-x86_64*
 
@@ -218,18 +221,25 @@ RUN R -e "install.packages('ggtangle', repos = c('https://guangchuangyu.r-univer
 # Install devtools for GitHub packages
 RUN R -e "install.packages('devtools')"
 
-# Install GitHub-only packages (EPIC, MCPcounter, xCell, immunedeconv)
+# Install GitHub-only deconvolution packages (the app calls xCell, MCPcounter and EPIC directly)
 RUN R -e "devtools::install_github('GfellerLab/EPIC', quiet=TRUE, upgrade='never')"
 RUN R -e "devtools::install_github('ebecht/MCPcounter', ref='master', subdir='Source', quiet=TRUE, upgrade='never')"
 RUN R -e "devtools::install_github('dviraran/xCell', quiet=TRUE, upgrade='never')"
-RUN R -e "devtools::install_github('omnideconv/immunedeconv', quiet=TRUE, upgrade='never')"
 
-# Install drugTargetInteractions and disgenet2r
-RUN R -e "BiocManager::install('drugTargetInteractions', ask=FALSE, update=FALSE)"
-RUN R -e "devtools::install_gitlab('medbio/disgenet2r', force=TRUE)"
+# E-mail for error reports and the feedback form; annotation packages for dog, E. coli and Xenopus enrichment
+RUN R -e "install.packages('emayili'); BiocManager::install(c('org.Cf.eg.db', 'org.EcK12.eg.db', 'org.Xl.eg.db'), ask=FALSE, update=FALSE)"
+
+# SRA Toolkit: public runs are downloaded from NCBI and converted with fasterq-dump (the app looks in
+# /opt/sratoolkit/bin, or TX_SRATOOLS_BIN); ENA FASTQ downloads are the fallback
+RUN cd /opt && \
+    wget -q https://ftp-trace.ncbi.nlm.nih.gov/sra/sdk/3.1.1/sratoolkit.3.1.1-ubuntu64.tar.gz && \
+    tar --no-same-owner -xzf sratoolkit.3.1.1-ubuntu64.tar.gz && \
+    rm sratoolkit.3.1.1-ubuntu64.tar.gz && \
+    mv sratoolkit.3.1.1-ubuntu64 sratoolkit && \
+    /opt/sratoolkit/bin/fasterq-dump --version
 
 # Copy custom Shiny Server configuration
-COPY shiny-server.conf /etc/shiny-server/shiny-server.conf
+COPY docker/shiny-server.conf /etc/shiny-server/shiny-server.conf
 
 # Increase max upload size and timeout
 RUN echo "options(shiny.maxRequestSize=10*1024^3)" >> /usr/local/lib/R/etc/Rprofile.site && \
@@ -244,10 +254,10 @@ RUN mkdir -p /srv/shiny-server/transxplorer && \
     mkdir -p /srv/transxplorer/results
 
 # Copy your application
-COPY test_standalones.R /srv/shiny-server/transxplorer/app.R
-COPY queue_manager.R /srv/shiny-server/transxplorer/queue_manager.R
-COPY www/ /srv/shiny-server/transxplorer/www/
-COPY data/ /srv/shiny-server/transxplorer/data/
+COPY app/app.R /srv/shiny-server/transxplorer/app.R
+COPY app/queue_manager.R /srv/shiny-server/transxplorer/queue_manager.R
+COPY app/www/ /srv/shiny-server/transxplorer/www/
+COPY app/data/ /srv/shiny-server/transxplorer/data/
 
 # Set permissions
 RUN chown -R shiny:shiny /srv/shiny-server && \
