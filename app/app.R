@@ -6952,6 +6952,15 @@ convert_genes_for_grn <- function(gene_list, organism = "human") {
     ))
   }
 
+  # All-lowercase symbols (e.g. "tp53") follow the organism's convention; mixed case (C1orf112) is kept
+  gene_list <- as.character(gene_list)
+  low <- !is.na(gene_list) & grepl("[a-z]", gene_list) & gene_list == tolower(gene_list) & !grepl("^ens", gene_list)
+  if (any(low)) {
+    org <- tolower(as.character(organism)[1])
+    if (org == "human") gene_list[low] <- toupper(gene_list[low])
+    if (org == "mouse") gene_list[low] <- paste0(toupper(substr(gene_list[low], 1, 1)), substring(gene_list[low], 2))
+  }
+
   # Use the existing robust conversion function that handles all ID types
   print("📋 Using convert_gene_ids_to_symbols_deg for reliable conversion...")
 
@@ -10053,12 +10062,12 @@ check_druggability_chembl <- function(gene_symbols, organism = "Homo sapiens") {
   
   # Check if httr is available
   if (!requireNamespace("httr", quietly = TRUE)) {
-    print("⚠️ httr package not available - using fallback druggability list")
+    print("⚠️ httr package not available - druggability left unknown")
     return(check_druggability_fallback(gene_symbols))
   }
   
   if (!requireNamespace("jsonlite", quietly = TRUE)) {
-    print("⚠️ jsonlite package not available - using fallback druggability list")
+    print("⚠️ jsonlite package not available - druggability left unknown")
     return(check_druggability_fallback(gene_symbols))
   }
   
@@ -10196,48 +10205,20 @@ check_druggability_chembl <- function(gene_symbols, organism = "Homo sapiens") {
   return(results)
 }
 
-#' Fallback druggability check using curated list
-#' Used when ChEMBL API is unavailable
+#' Druggability when ChEMBL cannot be checked: every gene is left unknown (NA), never guessed
 check_druggability_fallback <- function(gene_symbols) {
-  
-  # This list is based on literature-curated druggable TFs
-  # Source: Various reviews on druggable transcription factors
-  # Note: This is a FALLBACK only - real ChEMBL data is preferred
-  known_druggable_tfs <- c(
-    # Nuclear receptors (well-established drug targets)
-    "ESR1", "ESR2", "AR", "PPARG", "PPARA", "PPARD",
-    "NR3C1", "NR3C2", "RARA", "RARB", "RARG", "RXRA", "RXRB", "RXRG",
-    "VDR", "THRA", "THRB", "NR1H3", "NR1H2", "NR1I2", "NR1I3",
-    "NR2F1", "NR2F2", "NR2F6", "HNF4A", "NR4A1", "NR4A2", "NR4A3",
-    # STAT family
-    "STAT1", "STAT2", "STAT3", "STAT4", "STAT5A", "STAT5B", "STAT6",
-    # Other TFs with known modulators
-    "HIF1A", "EPAS1", "NFE2L2", "TP53", "MYC", "MYCN",
-    "NFKB1", "NFKB2", "RELA", "RELB", "REL",
-    "CREB1", "ATF1", "ATF2", "ATF3", "ATF4",
-    "JUN", "JUNB", "JUND", "FOS", "FOSB", "FOSL1", "FOSL2",
-    "EGR1", "SP1", "SP3",
-    # GATA factors
-    "GATA1", "GATA2", "GATA3", "GATA4", "GATA5", "GATA6",
-    # Other
-    "MAFB", "MAFA", "MAFF", "MAFG", "MAFK"
-  )
-  
   results <- data.frame(
     gene = gene_symbols,
-    is_druggable = gene_symbols %in% known_druggable_tfs,
-    has_approved_drug = NA,       # unknown: ChEMBL could not be queried
+    is_druggable = NA,
+    has_approved_drug = NA,
     has_clinical_candidate = NA,
     n_bioactivities = NA_integer_,
     max_phase = NA_integer_,
     chembl_target_id = NA_character_,
     drug_names = NA_character_,
-    source = "curated_list",
     stringsAsFactors = FALSE
   )
-  
-  print(paste("⚠️ Using fallback curated list -", sum(results$is_druggable), "TFs marked as potentially druggable"))
-  
+  print(paste("ℹ️ Druggability unknown for", length(gene_symbols), "genes (ChEMBL not reachable)"))
   return(results)
 }
 
@@ -13709,446 +13690,9 @@ identify_drug_targets <- function(gene_list) {
 # 1. CORE PPI ANALYSIS FUNCTIONS (UPDATED)
 # ============================================================================
 
-perform_ppi_analysis_fixed <- function(selected_genes, deg_data, input_params) {
-  
-  print("🚀 Starting PPI analysis with consolidated functions...")
-  
-  tryCatch({
-    # Extract organism from params
-    organism <- input_params$organism %||% "human"
-    
-    # Step 1: Extract and clean genes
-    if (is.null(deg_data)) {
-      genes_to_analyze <- selected_genes$all_genes
-    } else {
-      all_degs <- extract_all_degs_for_ppi(selected_genes, deg_data)
-      genes_to_analyze <- all_degs$all_genes
-    }
-    
-    if (length(genes_to_analyze) < 2) {
-      return(list(error = "Need at least 2 genes for PPI analysis", analysis_type = "ppi"))
-    }
-    
-    print(paste("📊 Analyzing", length(genes_to_analyze), "genes for organism:", organism))
-    
-    # Step 2: Query STRING database
-    ppi_interactions <- query_string_database_safe(
-      genes = genes_to_analyze,
-      organism = organism,
-      confidence = input_params$confidence_threshold %||% 0.4,
-      max_interactions = input_params$max_interactions %||% 1000
-    )
-    
-    if (nrow(ppi_interactions) == 0) {
-      return(list(
-        error = "No protein interactions found",
-        analysis_type = "ppi",
-        summary_stats = list(n_nodes = 0, n_edges = 0, coverage_rate = 0)
-      ))
-    }
-    
-    print(paste("Found", nrow(ppi_interactions), "interactions"))
-    
-    # Step 3: Identify Hubs (IMPROVED)
-    temp_degs <- list(all_genes = genes_to_analyze, up_genes = character(0), down_genes = character(0))
-    hub_proteins <- identify_ppi_hubs_safe(ppi_interactions, temp_degs)
-    
-    # Step 4: Functional Enrichment
-    network_proteins <- unique(c(ppi_interactions$gene_from, ppi_interactions$gene_to))
-    
-    enrichment_results_raw <- perform_functional_enrichment_safe(
-      network_proteins,
-      temp_degs,
-      organism = organism
-    )
-    
-    # Convert list of enrichment results to single dataframe
-    enrichment_results <- NULL
-    if (!is.null(enrichment_results_raw) && length(enrichment_results_raw) > 0) {
-      enrichment_results <- do.call(rbind, lapply(names(enrichment_results_raw), function(db_name) {
-        df <- enrichment_results_raw[[db_name]]
-        if (!is.null(df) && is.data.frame(df) && nrow(df) > 0) {
-          df$Database <- db_name
-          return(df)
-        }
-        return(NULL)
-      }))
-      if (!is.null(enrichment_results) && nrow(enrichment_results) > 0) {
-        enrichment_results <- enrichment_results[order(enrichment_results$Adjusted.P.value), ]
-      }
-    }
-    
-    # Step 5: Visualization Data
-    network_data <- fix_ppi_visualization(ppi_interactions, temp_degs, hub_proteins)
-    summary_stats <- create_ppi_summary_stats_safe(ppi_interactions, network_data, temp_degs, hub_proteins)
-    
-    # Count ACTUAL hubs (not all proteins)
-    n_actual_hubs <- sum(hub_proteins$hub_type %in% c("Hub", "Major Hub"), na.rm = TRUE)
-    
-    # Create flattened summary
-    summary_flat <- list(
-      total_nodes = summary_stats$basic_stats$n_nodes,
-      total_edges = summary_stats$basic_stats$n_edges,
-      avg_degree = summary_stats$network_metrics$avg_degree,
-      density = summary_stats$network_metrics$density,
-      n_hubs = n_actual_hubs,  # FIXED: Use actual hub count
-      coverage_rate = summary_stats$basic_stats$coverage_rate
-    )
-    
-    # Step 6: Advanced Features
-    print("Calculating centrality measures...")
-    centrality_measures <- calculate_centrality_measures(ppi_interactions)
-    tx_notify_mcc_skipped(centrality_measures)
-    print(paste("✅ Calculated centrality for", nrow(centrality_measures), "proteins"))
-    
-    # Module Detection
-    network_modules_result <- detect_network_modules(ppi_interactions, method = "louvain")
-    
-    # Module Enrichment
-    module_enrichment <- NULL
-    if (!is.null(network_modules_result) && !is.null(network_modules_result$modules)) {
-      print("Performing module-specific enrichment...")
-      unique_modules <- unique(network_modules_result$modules$module)
-      module_sizes <- table(network_modules_result$modules$module)
-      top_modules <- names(sort(module_sizes, decreasing = TRUE)[1:min(5, length(module_sizes))])
-      
-      module_enrichment <- list()
-      for (module_id in top_modules) {
-        module_genes <- network_modules_result$modules$gene[
-          network_modules_result$modules$module == module_id
-        ]
-        
-        if (length(module_genes) >= 3) {
-          print(paste("Analyzing module", module_id))
-          module_enrichment[[paste0("Module_", module_id)]] <- 
-            perform_functional_enrichment_safe(module_genes, temp_degs, organism = organism)
-        }
-      }
-    }
-    
-    # ═══════════════════════════════════════════════════════════════
-    # STEP 7: DRUG TARGET QUERY (NEW!)
-    # ═══════════════════════════════════════════════════════════════
-    drug_targets <- data.frame()
-    if (organism == "human") {
-      print("💊 Querying drug-gene interaction databases...")
-      
-      # Ensure genes are converted to symbols for drug databases
-      genes_for_drug_query <- network_proteins
-      
-      # Detect and convert gene IDs if needed
-      id_detection <- detect_gene_id_type(genes_for_drug_query)
-      print(paste("    • Input ID type detected:", id_detection$id_type, 
-                  "(", round(id_detection$confidence * 100), "% confidence)"))
-      
-      if (id_detection$id_type %in% c("ensembl_gene", "ensembl_transcript", "entrez")) {
-        print("    • Converting IDs to gene symbols for drug database queries...")
-        conversion_result <- convert_gene_ids_universal(
-          genes_for_drug_query, 
-          from_type = id_detection$id_type, 
-          to_type = "symbol", 
-          organism = organism
-        )
-        genes_for_drug_query <- unique(conversion_result$converted_ids[
-          !is.na(conversion_result$converted_ids) & conversion_result$converted_ids != ""
-        ])
-        print(paste("    • Converted", length(genes_for_drug_query), "genes to symbols"))
-      }
-      
-      drug_targets <- tryCatch({
-        query_drug_targets_comprehensive(genes_for_drug_query, organism = organism)
-      }, error = function(e) {
-        print(paste("  [FAIL] Drug target query error:", e$message))
-        data.frame()
-      })
-    } else {
-      print("💊 Drug target query skipped (human-only databases)")
-    }
-    
-    # ═══════════════════════════════════════════════════════════════
-    # COMPILE RESULTS
-    # ═══════════════════════════════════════════════════════════════
-    # Per-gene druggability summary (approval stage, drug counts) built
-    # from drug_targets + local OpenTargets drug_molecule lookup.
-    druggability_summary <- tryCatch(
-      build_druggability_summary(drug_targets),
-      error = function(e) {
-        print(paste("⚠️ druggability summary failed:", e$message))
-        data.frame()
-      }
-    )
-
-    # Consensus hubs across 8 centrality algorithms (CytoHubba-style)
-    hub_consensus <- tryCatch(
-      calculate_hub_consensus(centrality_measures, top_n = 10),
-      error = function(e) {
-        print(paste("⚠️ hub consensus failed:", e$message))
-        NULL
-      }
-    )
-
-    ppi_results <- list(
-      network_data = network_data,
-      ppi_interactions = ppi_interactions,
-      hub_proteins = hub_proteins,
-      enrichment_results = enrichment_results,
-      functional_enrichment = enrichment_results_raw,  # Also keep raw for module display
-      summary_stats = summary_stats,
-      summary = summary_flat,
-      centrality_measures = centrality_measures,
-      hub_consensus = hub_consensus,
-      druggability_summary = druggability_summary,
-      network_modules = if (!is.null(network_modules_result)) network_modules_result$modules else NULL,
-      module_enrichment = module_enrichment,
-      drug_targets = drug_targets,  # NEW!
-      analysis_params = list(
-        organism = organism,
-        confidence_threshold = input_params$confidence_threshold,
-        n_input_genes = length(genes_to_analyze),
-        n_interactions = nrow(ppi_interactions),
-        n_proteins = length(network_proteins),
-        n_druggable_targets = if(nrow(drug_targets) > 0) length(unique(drug_targets$gene)) else 0,
-        database = "STRING + DGIdb + OpenTargets"
-      ),
-      analysis_type = "ppi"
-    )
-    
-    # ═══════════════════════════════════════════════════════════════
-    # COMPLETION MESSAGE (NEW!)
-    # ═══════════════════════════════════════════════════════════════
-    print("═══════════════════════════════════════════════════════════════")
-    print("✅ PPI ANALYSIS COMPLETE!")
-    print("═══════════════════════════════════════════════════════════════")
-    print(paste("📊 Network: ", summary_flat$total_nodes, "proteins,", 
-                summary_flat$total_edges, "interactions"))
-    print(paste("🎯 Hubs:", n_actual_hubs, "significant hub proteins"))
-    print(paste("🧩 Modules:", length(unique(network_modules_result$modules$module)), "functional clusters"))
-    print(paste("🧬 Enrichment:", nrow(enrichment_results %||% data.frame()), "significant pathways"))
-    print(paste("💊 Drugs:", nrow(drug_targets), "drug-gene interactions"))
-    print("═══════════════════════════════════════════════════════════════")
-    
-    return(ppi_results)
-    
-  }, error = function(e) {
-    print(paste("❌ PPI analysis error:", e$message))
-    return(list(error = e$message, analysis_type = "ppi"))
-  })
-}
 
 
-perform_ppi_analysis_all_degs <- function(deg_data, input_params) {
-  
-  print("🧬 Starting PPI Analysis with ALL DEGs...")
-  
-  # USE THE PARAMETERS PASSED IN, NOT HARDCODED VALUES
-  p_val_threshold <- input_params$p_val_threshold %||% 0.05
-  log2fc_min <- input_params$log2fc_min %||% -2
-  log2fc_max <- input_params$log2fc_max %||% 2
-  pvalue_type <- input_params$pvalue_type %||% "adjusted"
-  
-  print(paste("Using parameters from main analysis:"))
-  print(paste("  P-value threshold:", p_val_threshold))
-  print(paste("  Log2FC range:", log2fc_min, "to", log2fc_max))
-  
-  # Get p-value column
-  pval_col <- if(pvalue_type == "adjusted") "adj.P.Val" else "P.Value"
-  
-  # Apply SAME filtering as main selection
-  significant_degs <- deg_data[
-    !is.na(deg_data[[pval_col]]) &
-      deg_data[[pval_col]] < p_val_threshold &
-      !is.na(deg_data$log2FC) &
-      (deg_data$log2FC < log2fc_min | deg_data$log2FC > log2fc_max),
-  ]
-  
-  print(paste("Found", nrow(significant_degs), "significant DEGs"))
-  
-  # ========== FIX #1: Variable name correction ==========
-  # You had 'sig_degs' but the variable is 'significant_degs'
-  # Extract gene IDs
-  if ("gene_symbol" %in% colnames(significant_degs)) {  # FIXED: was sig_degs
-    gene_ids <- significant_degs$gene_symbol
-  } else if ("gene_id" %in% colnames(significant_degs)) {  # FIXED: was sig_degs
-    gene_ids <- significant_degs$gene_id
-  } else {
-    gene_ids <- rownames(significant_degs)  # FIXED: was sig_degs
-  }
-  
-  # Clean gene IDs
-  gene_ids <- gsub("\\..*$", "", gene_ids)
-  
-  # ========== FIX #2: Use correct column name and thresholds ==========
-  # You had 'fc_col' which was undefined, should be 'log2FC'
-  # Also, separation should be based on the thresholds, not 0
-  up_genes <- gene_ids[significant_degs$log2FC > log2fc_max]  # FIXED: was sig_degs[[fc_col]] > 0
-  down_genes <- gene_ids[significant_degs$log2FC < log2fc_min]  # FIXED: was sig_degs[[fc_col]] < 0
-  all_genes <- unique(gene_ids)
-  
-  # Remove non-coding RNAs
-  non_coding_pattern <- "^LINC|^MIR|^SNOR|^RNA[0-9]|^RNU|^SNHG"
-  all_genes <- all_genes[!grepl(non_coding_pattern, all_genes)]
-  up_genes <- up_genes[!grepl(non_coding_pattern, up_genes)]
-  down_genes <- down_genes[!grepl(non_coding_pattern, down_genes)]
-  
-  print(paste("Analyzing", length(all_genes), "protein-coding DEGs"))
-  print(paste("  • Up-regulated:", length(up_genes)))
-  print(paste("  • Down-regulated:", length(down_genes)))
-  
-  # ========== FIX #3: Check if functions exist before calling ==========
-  # Query STRING (with error handling)
-  ppi_data <- tryCatch({
-    if (exists("query_string_safe") && is.function(query_string_safe)) {
-      query_string_safe(
-        genes = all_genes,
-        organism = input_params$organism %||% "human",
-        confidence = input_params$confidence_threshold %||% 0.4
-      )
-    } else {
-      # Fallback if function doesn't exist
-      print("WARNING: query_string_safe function not found, using mock data")
-      list(
-        interactions = data.frame(),
-        mapping = data.frame(gene = all_genes, STRING_id = paste0("9606.", all_genes)),
-        mapping_rate = 0.5
-      )
-    }
-  }, error = function(e) {
-    print(paste("Error querying STRING:", e$message))
-    list(error = e$message)
-  })
-  
-  # ========== FIX #4: Build network with error handling ==========
-  network_results <- tryCatch({
-    if (exists("build_network_safe") && is.function(build_network_safe)) {
-      build_network_safe(ppi_data, up_genes, down_genes)
-    } else {
-      # Fallback network structure
-      print("WARNING: build_network_safe function not found, creating basic structure")
-      list(
-        network_data = list(
-          nodes = data.frame(
-            id = all_genes[1:min(length(all_genes), 100)],
-            label = all_genes[1:min(length(all_genes), 100)],
-            group = ifelse(all_genes[1:min(length(all_genes), 100)] %in% up_genes, "up",
-                           ifelse(all_genes[1:min(length(all_genes), 100)] %in% down_genes, "down", "other"))
-          ),
-          edges = data.frame()
-        ),
-        ppi_interactions = ppi_data$interactions %||% data.frame(),
-        network_metrics = list(
-          n_nodes = length(all_genes),
-          n_edges = 0
-        ),
-        hub_proteins = data.frame(),
-        summary_stats = list(
-          n_nodes = length(all_genes),
-          n_edges = 0,
-          n_up = length(up_genes),
-          n_down = length(down_genes)
-        ),
-        selected_genes = list(
-          all_genes = all_genes,
-          up_genes = up_genes,
-          down_genes = down_genes,
-          n_total = length(all_genes),
-          n_up = length(up_genes),
-          n_down = length(down_genes)
-        ),
-        analysis_type = "ppi"
-      )
-    }
-  }, error = function(e) {
-    print(paste("Error building network:", e$message))
-    list(error = e$message)
-  })
-  
-  # ========== FIX #5: Ensure proper return structure ==========
-  # Add analysis metadata if not present
-  if (!is.null(network_results) && is.list(network_results) && is.null(network_results$error)) {
-    if (is.null(network_results$selected_genes)) {
-      network_results$selected_genes <- list(
-        all_genes = all_genes,
-        up_genes = up_genes,
-        down_genes = down_genes,
-        n_total = length(all_genes),
-        n_up = length(up_genes),
-        n_down = length(down_genes)
-      )
-    }
-    if (is.null(network_results$analysis_type)) {
-      network_results$analysis_type <- "ppi"
-    }
-  }
-  
-  return(network_results)
-}
 
-# Safe STRING query function
-if (!exists("query_string_safe")) {
-  query_string_safe <- function(genes, organism = "human", confidence = 0.4) {
-    
-    print("🔍 Querying STRING database...")
-    
-    # Map organism names to STRING taxonomy IDs
-    organism_map <- list(
-      human = 9606,
-      mouse = 10090,
-      rat = 10116,
-      fly = 7227,
-      zebrafish = 7955,
-      yeast = 4932
-    )
-    
-    species_id <- organism_map[[tolower(organism)]] %||% 9606
-    
-    tryCatch({
-      # Check if STRINGdb is available
-      if (requireNamespace("STRINGdb", quietly = TRUE)) {
-        # Initialize STRING database connection
-        string_db <- STRINGdb::STRINGdb$new(
-          version = "11.5",
-          species = species_id,
-          score_threshold = confidence * 1000
-        )
-        
-        # Map genes to STRING IDs
-        mapped_genes <- string_db$map(
-          data.frame(gene = genes),
-          "gene",
-          removeUnmappedRows = FALSE
-        )
-        
-        # Get interactions
-        interactions <- string_db$get_interactions(mapped_genes$STRING_id[!is.na(mapped_genes$STRING_id)])
-        
-        return(list(
-          interactions = interactions,
-          mapping = mapped_genes,
-          mapping_rate = sum(!is.na(mapped_genes$STRING_id)) / length(genes),
-          n_interactions = nrow(interactions),
-          source = "STRINGdb"
-        ))
-        
-      } else {
-        print("STRINGdb package not available, using mock data")
-        return(list(
-          interactions = data.frame(),
-          mapping = data.frame(gene = genes, STRING_id = paste0(species_id, ".", genes)),
-          mapping_rate = 0.5,
-          n_interactions = 0,
-          source = "mock"
-        ))
-      }
-    }, error = function(e) {
-      print(paste("Error in STRING query:", e$message))
-      return(list(
-        error = e$message,
-        interactions = data.frame(),
-        mapping = data.frame()
-      ))
-    })
-  }
-}
 
 # Safe network building function
 if (!exists("build_network_safe")) {
@@ -14361,9 +13905,6 @@ convert_string_ids <- function(interactions, mapped_genes) {
     filter(!is.na(gene_from) & !is.na(gene_to) & gene_from != gene_to)
 }
 
-create_mock_ppi_data <- function(genes) {
-  stop("Protein-protein interaction data (STRING) could not be retrieved, so no network was built. Please try again later. TransXplorer never substitutes simulated data.")
-}
 
 create_empty_ppi_results <- function(message = "No data") {
   list(
@@ -14394,56 +13935,6 @@ create_empty_ppi_results <- function(message = "No data") {
   )
 }
 
-# Comprehensive STRING query function for PPI analysis
-query_string_comprehensive <- function(genes, organism = "human", confidence = 0.4, network_type = "physical") {
-  
-  print("🔍 Querying STRING database (comprehensive mode)...")
-  
-  # Map organism to species ID
-  species_id <- switch(tolower(organism),
-                       "human" = 9606,
-                       "homo sapiens" = 9606,
-                       "mouse" = 10090,
-                       "mus musculus" = 10090,
-                       "rat" = 10116,
-                       "rattus norvegicus" = 10116,
-                       "zebrafish" = 7955,
-                       "danio rerio" = 7955,
-                       "fly" = 7227,
-                       "drosophila" = 7227,
-                       "drosophila melanogaster" = 7227,
-                       "worm" = 6239,
-                       "c. elegans" = 6239,
-                       "caenorhabditis elegans" = 6239,
-                       "yeast" = 4932,
-                       "saccharomyces cerevisiae" = 4932,
-                       "pig" = 9823,
-                       "sus scrofa" = 9823,
-                       "chicken" = 9031,
-                       "gallus gallus" = 9031,
-                       "cow" = 9913,
-                       "bos taurus" = 9913,
-                       "arabidopsis" = 3702,
-                       "arabidopsis thaliana" = 3702,
-                       # If already numeric, use as-is
-                       as.numeric(organism)
-  )
-  
-  print(paste("  • Organism:", organism, "→ Species ID:", species_id))
-  print(paste("  • Confidence threshold:", confidence))
-  print(paste("  • Network type:", network_type))
-  print(paste("  • Input genes:", length(genes)))
-  
-  # Use the existing query_string_database_safe function
-  result <- query_string_database_safe(
-    genes = genes,
-    organism = organism,
-    confidence = confidence,
-    max_interactions = 2000
-  )
-  
-  return(result)
-}
 
 # Functional enrichment specifically for PPI analysis
 perform_functional_enrichment_ppi <- function(all_proteins, all_degs) {
@@ -14456,118 +13947,6 @@ perform_functional_enrichment_ppi <- function(all_proteins, all_degs) {
   return(result)
 }
 
-# MAIN PPI ANALYSIS FUNCTION - COMPREHENSIVE VERSION
-perform_comprehensive_ppi_analysis <- function(selected_genes, deg_data, input_params) {
-  
-  print("🧬 Starting Comprehensive PPI Analysis (STRING-style)...")
-  
-  # Use tryCatch for better error handling
-  tryCatch({
-    
-    # Extract ALL DEGs (not just top genes)
-    all_degs <- extract_all_degs_for_ppi(selected_genes, deg_data)
-    
-    if (length(all_degs$all_genes) < 2) {
-      return(create_empty_ppi_results_comprehensive("Need at least 2 genes for analysis"))
-    }
-    
-    print(paste("📊 Analyzing", length(all_degs$all_genes), "DEGs"))
-    print(paste("  •", length(all_degs$up_genes), "up-regulated"))
-    print(paste("  •", length(all_degs$down_genes), "down-regulated"))
-    
-    # Step 1: Query STRING database
-    ppi_data <- query_string_comprehensive(
-      genes = all_degs$all_genes,
-      organism = input_params$organism %||% "human",
-      confidence = input_params$confidence_threshold %||% 0.4,
-      network_type = input_params$network_type %||% "physical"
-    )
-    
-    # Step 2: Build comprehensive network
-    network_analysis <- build_comprehensive_network(ppi_data, all_degs)
-    
-    # Step 3: Perform functional enrichment (optional)
-    functional_analysis <- if (input_params$run_enrichment %||% TRUE) {
-      perform_functional_enrichment_ppi(network_analysis$all_proteins, all_degs)
-    } else {
-      list()
-    }
-    
-    # Step 4: Identify network modules/clusters (optional)
-    network_modules <- if (input_params$detect_modules %||% TRUE) {
-      identify_network_modules(network_analysis$graph)
-    } else {
-      list()
-    }
-    
-    # Step 5: Calculate comprehensive statistics
-    comprehensive_stats <- calculate_comprehensive_stats(network_analysis, all_degs, functional_analysis)
-    
-    # Step 6: Create visualizations
-    visualizations <- create_comprehensive_visualizations(network_analysis, all_degs, network_modules)
-    
-    # CRITICAL FIX: Ensure ppi_interactions matches network_data edges
-    ppi_interactions <- if (!is.null(visualizations$network_data$edges) &&
-                            nrow(visualizations$network_data$edges) > 0) {
-      data.frame(
-        gene_from = visualizations$network_data$edges$from,
-        gene_to = visualizations$network_data$edges$to,
-        combined_score = visualizations$network_data$edges$weight %||% 0.5,
-        stringsAsFactors = FALSE
-      )
-    } else {
-      data.frame(
-        gene_from = character(0),
-        gene_to = character(0),
-        combined_score = numeric(0),
-        stringsAsFactors = FALSE
-      )
-    }
-    
-    # Compile results
-    results <- list(
-      # Core network data
-      network_data = visualizations$network_data,
-      ppi_interactions = ppi_interactions,
-      
-      # Network analysis
-      network_metrics = network_analysis$metrics,
-      hub_proteins = network_analysis$hubs,
-      network_modules = network_modules,
-      
-      # Functional analysis
-      functional_enrichment = functional_analysis,
-      
-      # Statistics
-      summary_stats = comprehensive_stats,
-      
-      # Analysis metadata
-      analysis_params = list(
-        organism = input_params$organism %||% "human",
-        confidence_threshold = input_params$confidence_threshold %||% 0.4,
-        n_input_genes = length(all_degs$all_genes),
-        n_up_regulated = length(all_degs$up_genes),
-        n_down_regulated = length(all_degs$down_genes),
-        analysis_date = Sys.Date()
-      ),
-      
-      analysis_type = "ppi",
-      selected_genes = all_degs
-    )
-    
-    results$analysis_type <- "ppi"
-    print("✅ Comprehensive PPI analysis completed!")
-    return(results)
-    
-  }, error = function(e) {
-    print(paste("❌ PPI Analysis Error:", e$message))
-    print("Traceback:")
-    print(traceback())
-    
-    # Return empty results with error message
-    return(create_empty_ppi_results_comprehensive(paste("Analysis failed:", e$message)))
-  })
-}
 
 extract_degs_consistent_with_main <- function(deg_data, input_params) {
   
@@ -15710,81 +15089,8 @@ convert_string_ids_to_genes <- function(interactions, mapped_genes) {
   return(interactions_clean)
 }
 
-# Safe mock data function for when STRING is unavailable
-create_mock_ppi_data_safe <- function(genes) {
-  stop("Protein-protein interaction data (STRING) could not be retrieved, so no network was built. Please try again later. TransXplorer never substitutes simulated data.")
-}
 
 
-query_string_safe <- function(genes, organism = "human", confidence = 0.4) {
-  
-  print("🔍 Querying STRING database...")
-  
-  species_id <- switch(organism,
-                       "human" = 9606,
-                       "mouse" = 10090,
-                       "rat" = 10116,
-                       "zebrafish" = 7955,
-                       "fly" = 7227,
-                       "worm" = 6239,
-                       "yeast" = 4932,
-                       9606  # default to human
-  )
-  
-  if (!requireNamespace("STRINGdb", quietly = TRUE)) {
-    print("STRINGdb not available, using mock data")
-    return(create_mock_ppi_data(genes))
-  }
-  
-  tryCatch({
-    # Initialize STRING
-    string_db <- STRINGdb::STRINGdb$new(
-      version = "11.5",
-      species = species_id,
-      score_threshold = confidence * 1000
-    )
-    
-    # Map genes
-    gene_df <- data.frame(gene = genes, stringsAsFactors = FALSE)
-    mapped <- string_db$map(gene_df, "gene", removeUnmappedRows = FALSE)
-    
-    # Count successful mappings
-    n_mapped <- sum(!is.na(mapped$STRING_id))
-    mapping_rate <- n_mapped / length(genes)
-    print(paste("✅ Mapped", round(mapping_rate * 100, 1), "% of genes"))
-    
-    # Get only mapped genes
-    mapped_clean <- mapped[!is.na(mapped$STRING_id), ]
-    
-    if (nrow(mapped_clean) == 0) {
-      print("No genes could be mapped to STRING")
-      return(create_mock_ppi_data(genes))
-    }
-    
-    # Get interactions - FIXED STRING function call
-    interactions <- string_db$get_interactions(mapped_clean$STRING_id)
-    
-    if (is.null(interactions) || nrow(interactions) == 0) {
-      print("No interactions found")
-      return(list(interactions = data.frame(), mapping = mapped_clean))
-    }
-    
-    print(paste("Found", nrow(interactions), "interactions"))
-    
-    # Convert to gene symbols
-    interactions_clean <- convert_string_ids(interactions, mapped_clean)
-    
-    return(list(
-      interactions = interactions_clean,
-      mapping = mapped_clean,
-      mapping_rate = mapping_rate
-    ))
-    
-  }, error = function(e) {
-    print(paste("STRING error:", e$message))
-    return(create_mock_ppi_data(genes))
-  })
-}
 
 
 # 1. Fix for tooltip creation in network visualization
@@ -16105,7 +15411,7 @@ build_comprehensive_network <- function(ppi_data, all_degs) {
 }
 
 # Perform functional enrichment (STRING-style)
-perform_functional_enrichment_safe <- function(all_proteins, selected_genes, organism = "human") {
+perform_functional_enrichment_safe <- function(all_proteins, selected_genes, organism = "human", background = NULL) {
   
   print(paste("🧬 Running functional enrichment analysis for:", organism))
   
@@ -16276,7 +15582,8 @@ perform_functional_enrichment_safe <- function(all_proteins, selected_genes, org
           # Query single database
           single_result <- tx_enrichr_local(
             genes = genes_for_enrichment,
-            databases = db
+            databases = db,
+            background = if (is.null(background)) NULL else union(background, genes_for_enrichment)
           )
           
           if (!is.null(single_result) && 
@@ -16700,66 +16007,6 @@ convert_to_symbols_comprehensive <- function(interactions, mapped_genes, protein
 
 
 
-perform_ppi_analysis_consistent <- function(deg_data, ui_input_params) {
-  
-  print("🚀 PERFORMING CONSISTENT PPI ANALYSIS...")
-  
-  # Extract the already-filtered genes from network_rv (set by your gene selection code)
-  if (exists("network_rv") && !is.null(network_rv$selected_genes)) {
-    selected_genes <- network_rv$selected_genes
-  } else {
-    return(list(error = "Selected genes not found in network_rv"))
-  }
-  
-  print(paste("Using pre-selected genes:", length(selected_genes$all_genes)))
-  print(paste("Up:", length(selected_genes$up_genes)))
-  print(paste("Down:", length(selected_genes$down_genes)))
-  
-  # Use your existing PPI analysis function with FIXED organism parameter
-  input_params_fixed <- list(
-    organism = as.character(ui_input_params$organism_deg_main %||% "human")[1],  # FIXED
-    confidence_threshold = ui_input_params$confidence_threshold %||% 0.4,
-    network_type = ui_input_params$network_type %||% "physical",
-    max_interactions = ui_input_params$max_interactions %||% 1000,
-    expand_network = ui_input_params$expand_network %||% FALSE,
-    filter_isolated = ui_input_params$filter_isolated %||% TRUE,
-    detect_modules = ui_input_params$detect_modules %||% TRUE,
-    run_enrichment = ui_input_params$run_enrichment %||% TRUE
-  )
-  
-  print(paste("Fixed organism parameter:", input_params_fixed$organism))
-  
-  # Call your existing function with the fixed parameters
-  tryCatch({
-    
-    # Use your existing perform_ppi_analysis_all_degs function
-    if (exists("perform_ppi_analysis_all_degs")) {
-      result <- perform_ppi_analysis_all_degs(
-        deg_data = deg_data,
-        input_params = input_params_fixed
-      )
-    } else {
-      # Fallback to the simpler version
-      result <- perform_ppi_analysis_simple_fallback(selected_genes, input_params_fixed)
-    }
-    
-    # Add the selected_genes to the result for consistency
-    result$selected_genes <- selected_genes
-    result$analysis_type <- "ppi"
-    result$analysis_status <- "complete"
-    
-    return(result)
-    
-  }, error = function(e) {
-    print(paste("Error in PPI analysis:", e$message))
-    return(list(
-      error = paste("PPI analysis failed:", e$message),
-      selected_genes = selected_genes,
-      analysis_type = "ppi",
-      analysis_status = "error"
-    ))
-  })
-}
 
 show_success_notification <- function(text, duration = 5) {
   showNotification(
@@ -16769,63 +16016,6 @@ show_success_notification <- function(text, duration = 5) {
   )
 }
 
-# Simple fallback PPI analysis function
-perform_ppi_analysis_simple_fallback <- function(selected_genes, input_params) {
-  
-  print("🔍 Using simple fallback PPI analysis...")
-  
-  all_genes <- selected_genes$all_genes
-  
-  if (length(all_genes) < 2) {
-    return(list(error = "Need at least 2 genes for PPI analysis"))
-  }
-  
-  # Create mock interactions for now (replace with real STRING query later)
-  n_interactions <- min(50, length(all_genes) * 2)
-  mock_interactions <- data.frame(
-    gene_from = sample(all_genes, n_interactions, replace = TRUE),
-    gene_to = sample(all_genes, n_interactions, replace = TRUE),
-    combined_score = round(runif(n_interactions, 400, 900)),
-    stringsAsFactors = FALSE
-  )
-  
-  # Remove self-interactions
-  mock_interactions <- mock_interactions[
-    mock_interactions$gene_from != mock_interactions$gene_to,
-  ]
-  
-  # Create basic results structure
-  result <- list(
-    ppi_data = list(
-      interactions = mock_interactions,
-      n_interactions = nrow(mock_interactions),
-      source = "mock_data_fallback"
-    ),
-    network_results = list(
-      network_data = list(
-        nodes = data.frame(
-          id = all_genes,
-          label = all_genes,
-          regulation = ifelse(all_genes %in% selected_genes$up_genes, "up",
-                              ifelse(all_genes %in% selected_genes$down_genes, "down", "other")),
-          stringsAsFactors = FALSE
-        ),
-        edges = mock_interactions
-      ),
-      summary_stats = list(
-        n_nodes = length(all_genes),
-        n_edges = nrow(mock_interactions),
-        avg_degree = round(2 * nrow(mock_interactions) / length(all_genes), 2)
-      )
-    ),
-    analysis_type = "ppi",
-    timestamp = Sys.time()
-  )
-  
-  print(paste("✅ Fallback analysis complete:", nrow(mock_interactions), "mock interactions"))
-  
-  return(result)
-}
 
 
 build_ppi_network_from_interactions <- function(interactions, selected_genes) {
@@ -19005,106 +18195,10 @@ test_ppi_function <- function() {
 #test_result <- test_ppi_function()
 
 
-# FIXED Enhanced fallback data
 
-#' Map Gene Names to STRING IDs
-map_genes_to_string_ids <- function(genes, species_id) {
-  
-  # Create query for STRING API
-  genes_query <- paste(genes, collapse = "%0d")
-  
-  # STRING mapping API endpoint
-  string_api_url <- paste0(
-    "https://string-db.org/api/tsv/get_string_ids?identifiers=",
-    genes_query,
-    "&species=", species_id,
-    "&limit=1"
-  )
-  
-  tryCatch({
-    response <- httr::GET(string_api_url)
-    
-    if (httr::status_code(response) == 200) {
-      content <- httr::content(response, as = "text", encoding = "UTF-8")
-      
-      # Parse TSV response
-      mapped_data <- read.table(
-        text = content,
-        header = TRUE,
-        sep = "\t",
-        stringsAsFactors = FALSE,
-        quote = ""
-      )
-      
-      return(mapped_data)
-    } else {
-      warning("Failed to map genes to STRING IDs")
-      return(data.frame())
-    }
-    
-  }, error = function(e) {
-    warning(paste("Error mapping genes:", e$message))
-    # Fallback: create mock STRING IDs
-    return(create_mock_string_mapping(genes, species_id))
-  })
-}
 
-#' Get STRING Interactions
-get_string_interactions <- function(string_ids, species_id, confidence, max_interactions) {
-  
-  # Limit to reasonable number of proteins
-  if (length(string_ids) > 200) {
-    string_ids <- string_ids[1:200]
-  }
-  
-  # Create query
-  ids_query <- paste(string_ids, collapse = "%0d")
-  
-  # STRING interaction API endpoint
-  string_api_url <- paste0(
-    "https://string-db.org/api/tsv/network?identifiers=",
-    ids_query,
-    "&species=", species_id,
-    "&required_score=", as.integer(confidence * 1000),
-    "&limit=", max_interactions
-  )
-  
-  tryCatch({
-    response <- httr::GET(string_api_url)
-    
-    if (httr::status_code(response) == 200) {
-      content <- httr::content(response, as = "text", encoding = "UTF-8")
-      
-      # Parse TSV response
-      interactions <- read.table(
-        text = content,
-        header = TRUE,
-        sep = "\t",
-        stringsAsFactors = FALSE,
-        quote = ""
-      )
-      
-      return(interactions)
-    } else {
-      warning("Failed to get STRING interactions")
-      return(data.frame())
-    }
-    
-  }, error = function(e) {
-    warning(paste("Error getting interactions:", e$message))
-    # Fallback: create mock interactions
-    return(create_mock_interactions(string_ids, confidence))
-  })
-}
 
-#' Create Mock Data for Testing (when STRING API is unavailable)
-create_mock_string_mapping <- function(genes, species_id) {
-  stop("Protein-protein interaction data (STRING) could not be retrieved, so no network was built. Please try again later. TransXplorer never substitutes simulated data.")
-}
 
-create_mock_interactions <- function(string_ids, confidence) {
-  stop("Protein-protein interaction data (STRING) could not be retrieved, so no network was built. Please try again later. TransXplorer never substitutes simulated data.")
-}
 
 #' Add Gene Names to Interactions
 add_gene_names_to_interactions <- function(interactions, mapped_genes) {
@@ -31053,6 +30147,14 @@ server <- function(input, output, session) {
   })  # not ignoreInit: the report is sent as the page connects, so it arrives with the first inputs
 
   # ===== Systems Biology: reuse DE results from Transcriptome Analysis =====
+  # Every gene tested in the current DE results, as symbols (enrichment background); NULL without DE results
+  tx_current_tested_genes <- function() {
+    res <- rv_deg_main$deg_results
+    if (is.null(res) || !is.data.frame(res) || nrow(res) == 0) return(NULL)
+    gcol <- intersect(c("gene_symbol", "gene_name", "symbol", "gene_id", "gene", "Gene"), colnames(res))[1]
+    ids <- if (is.na(gcol)) rownames(res) else as.character(res[[gcol]])
+    tryCatch(tx_bg_symbols(ids, input$organism_deg_main %||% "human"), error = function(e) NULL)
+  }
   tx_current_sig_degs <- function(max_n = 500) {
     res <- rv_deg_main$deg_results
     if (is.null(res) || !is.data.frame(res) || nrow(res) == 0) return(character(0))
@@ -31079,6 +30181,7 @@ server <- function(input, output, session) {
       return()
     }
     updateTextAreaInput(session, "ppi_standalone_gene_text", value = paste(genes, collapse = "\n"))
+    rv_ppi_standalone$de_table_genes <- tx_current_tested_genes()
     shinyjs::runjs("Shiny.setInputValue('select_systems_module', 'ppi', {priority: 'event'})")
     showNotification(sprintf("Loaded %d significant DE genes into the PPI gene list.", length(genes)), type = "message", duration = 6)
   })
@@ -31091,6 +30194,7 @@ server <- function(input, output, session) {
     updateRadioButtons(session, "grn_standalone_input_mode", selected = "quick")
     updateTextAreaInput(session, "grn_standalone_gene_text", value = paste(genes, collapse = "\n"))
     grn_standalone_rv$quick_mode_genes <- genes
+    grn_standalone_rv$tested_genes <- tx_current_tested_genes()
     shinyjs::runjs("Shiny.setInputValue('select_systems_module', 'grn', {priority: 'event'})")
     showNotification(sprintf("Loaded %d significant DE genes into the GRN gene list.", length(genes)), type = "message", duration = 6)
   })
@@ -41566,9 +40670,7 @@ server <- function(input, output, session) {
     #print("=" * 60)
 
     # In quick mode, auto-parse the textarea if Parse Genes was never clicked
-    if (isTRUE(input$grn_standalone_input_mode == "quick") &&
-        (is.null(grn_standalone_rv$quick_mode_genes) ||
-         length(grn_standalone_rv$quick_mode_genes) < 10)) {
+    if (isTRUE(input$grn_standalone_input_mode == "quick")) {
       gene_text <- input$grn_standalone_gene_text %||% ""
       if (nchar(trimws(gene_text)) > 0) {
         genes_auto <- unlist(strsplit(gene_text, "[,\n\r\t]+"))
@@ -41587,6 +40689,8 @@ server <- function(input, output, session) {
           )
           grn_standalone_rv$expression_data <- NULL
           print(paste("📋 Quick Mode auto-parse:", length(genes_auto), "genes"))
+        } else {
+          grn_standalone_rv$quick_mode_genes <- NULL   # too few genes in the box: never fall back to an older list
         }
       }
     }
@@ -41838,7 +40942,12 @@ server <- function(input, output, session) {
         calculate_activities = input$grn_standalone_calculate_tf_activity %||% TRUE,
         run_enrichment = input$grn_standalone_run_enrichment %||% TRUE,
         max_master_regulators = input$grn_standalone_max_master_tfs %||% 50,
-        filter_deg_tfs_only = isTRUE(input$grn_standalone_filter_deg_tfs_only)
+        filter_deg_tfs_only = isTRUE(input$grn_standalone_filter_deg_tfs_only),
+        background_genes = tryCatch({
+          tg <- grn_standalone_rv$tested_genes
+          ag <- unique(c(selected_genes$up_genes, selected_genes$down_genes, selected_genes$all_genes))
+          if (length(tg) > 0 && length(ag) > 0 && mean(toupper(ag) %in% toupper(tg)) > 0.9) tg else NULL
+        }, error = function(e) NULL)
       )
       
       # Check TF activity results and provide feedback
@@ -44423,6 +43532,11 @@ server <- function(input, output, session) {
 
         # Hub identification
         temp_degs <- list(all_genes = final_genes, up_genes = final_genes, down_genes = character(0))
+        # Enrichment background: all genes of an uploaded DE table (none for a plain gene list)
+        ppi_bg <- {
+          de <- rv_ppi_standalone$de_table_genes
+          if (length(de) > 0 && mean(toupper(final_genes) %in% toupper(de)) > 0.9) tx_bg_symbols(de, organism_name) else NULL
+        }
         hub_proteins <- identify_ppi_hubs_safe(ppi_interactions, temp_degs)
 
         # Centrality measures
@@ -44466,7 +43580,7 @@ server <- function(input, output, session) {
               mod_genes <- network_modules_result$modules$gene[network_modules_result$modules$module == mod_id]
               if (length(mod_genes) >= 3) {
                 module_enrichment[[paste0("Module_", mod_id)]] <- tryCatch(
-                  perform_functional_enrichment_safe(mod_genes, temp_degs, organism = organism_name),
+                  perform_functional_enrichment_safe(mod_genes, temp_degs, organism = organism_name, background = ppi_bg),
                   error = function(e) NULL
                 )
               }
@@ -44484,7 +43598,7 @@ server <- function(input, output, session) {
         if (run_enrichment && organism_name %in% TX_ENRICHR_MAMMALS) {
           setProgress(0.7, detail = "Running pathway enrichment...")
           network_proteins <- unique(c(ppi_interactions$gene_from, ppi_interactions$gene_to))
-          enrichment_raw <- perform_functional_enrichment_safe(network_proteins, temp_degs, organism = organism_name)
+          enrichment_raw <- perform_functional_enrichment_safe(network_proteins, temp_degs, organism = organism_name, background = ppi_bg)
           if (!is.null(enrichment_raw) && length(enrichment_raw) > 0) {
             enrichment_results <- do.call(rbind, lapply(names(enrichment_raw), function(db_name) {
               df <- enrichment_raw[[db_name]]
@@ -44554,199 +43668,6 @@ server <- function(input, output, session) {
     })
   })
   
-  # Fallback PPI analysis function
-  perform_ppi_analysis_fallback <- function(gene_list, organism, confidence_score) {
-    
-    print("🔍 Fallback: Querying STRING API directly...")
-    
-    # Map organism to species ID
-    species_id <- switch(as.character(organism),
-                         "9606" = "9606",    # Human
-                         "10090" = "10090",  # Mouse
-                         "10116" = "10116",  # Rat
-                         "7227" = "7227",    # Fly
-                         "7955" = "7955",    # Zebrafish
-                         "6239" = "6239",    # C. elegans
-                         "4932" = "4932",    # Yeast
-                         "9823" = "9823",    # Pig
-                         "9031" = "9031",    # Chicken
-                         "9913" = "9913",    # Cow
-                         "3702" = "3702",    # Arabidopsis
-                         as.character(organism))
-    
-    print(paste("  • Species ID:", species_id))
-    print(paste("  • Confidence:", confidence_score))
-    print(paste("  • Input genes:", length(gene_list)))
-    
-    # Load required packages
-    if (!requireNamespace("httr", quietly = TRUE)) stop("httr package required")
-    if (!requireNamespace("jsonlite", quietly = TRUE)) stop("jsonlite package required")
-    if (!requireNamespace("igraph", quietly = TRUE)) stop("igraph package required")
-    
-    # Clean gene names
-    gene_list_clean <- gsub("[^A-Za-z0-9_-]", "", gene_list)
-    gene_list_clean <- gene_list_clean[gene_list_clean != ""]
-    
-    # Limit to 100 genes for better performance (STRING can handle more via POST)
-    if (length(gene_list_clean) > 100) {
-      print(paste("  • Limiting to 100 genes for optimal performance"))
-      gene_list_clean <- head(gene_list_clean, 100)
-    }
-    
-    if (length(gene_list_clean) < 2) {
-      print("  • ERROR: Need at least 2 genes")
-      return(create_empty_ppi_result(gene_list, confidence_score))
-    }
-    
-    # Join genes with newline
-    genes_str <- paste(gene_list_clean, collapse = "\n")
-    
-    print("  • Querying STRING database...")
-    
-    tryCatch({
-      # Use POST request to avoid URL length issues
-      response <- httr::POST(
-        url = "https://string-db.org/api/json/network",
-        body = list(
-          identifiers = genes_str,
-          species = species_id,
-          required_score = as.integer(confidence_score * 1000)
-        ),
-        encode = "form"
-      )
-      
-      # Check response
-      status <- httr::status_code(response)
-      print(paste("  • API response status:", status))
-      
-      if (status != 200) {
-        stop(paste("STRING API returned status code:", status))
-      }
-      
-      # Parse JSON
-      content_text <- httr::content(response, "text", encoding = "UTF-8")
-      
-      if (is.null(content_text) || nchar(content_text) == 0) {
-        print("  • Empty response from STRING")
-        return(create_empty_ppi_result(gene_list, confidence_score))
-      }
-      
-      data <- jsonlite::fromJSON(content_text)
-      
-      # Check if empty
-      if (is.null(data) || length(data) == 0 || nrow(data) == 0) {
-        print("  • No interactions found in STRING")
-        return(create_empty_ppi_result(gene_list, confidence_score))
-      }
-      
-      print(paste("  • STRING returned", nrow(data), "interactions"))
-      
-      # Process interactions
-      interactions <- data.frame(
-        protein1 = data$preferredName_A,
-        protein2 = data$preferredName_B,
-        score = data$score / 1000,
-        stringsAsFactors = FALSE
-      )
-      
-      # Remove NAs and empty strings
-      interactions <- interactions[
-        !is.na(interactions$protein1) & 
-          !is.na(interactions$protein2) & 
-          interactions$protein1 != "" & 
-          interactions$protein2 != "" &
-          interactions$protein1 != interactions$protein2,  # Remove self-loops
-      ]
-      
-      if (nrow(interactions) == 0) {
-        print("  • No valid interactions after filtering")
-        return(create_empty_ppi_result(gene_list, confidence_score))
-      }
-      
-      print(paste("  • Valid interactions:", nrow(interactions)))
-      print("  • Building network graph...")
-      
-      # Build network
-      g <- igraph::graph_from_data_frame(
-        interactions[, c("protein1", "protein2")], 
-        directed = FALSE
-      )
-      
-      # Remove duplicate edges
-      g <- igraph::simplify(g)
-      
-      # Calculate metrics
-      degrees <- igraph::degree(g)
-      betweenness_scores <- igraph::betweenness(g)
-      hub_scores <- igraph::hub_score(g)$vector
-      
-      # Hub proteins
-      hub_proteins <- data.frame(
-        gene = names(degrees),
-        degree = as.numeric(degrees),
-        betweenness = as.numeric(betweenness_scores),
-        hub_score = as.numeric(hub_scores),
-        stringsAsFactors = FALSE
-      )
-      
-      # Sort by degree
-      hub_proteins <- hub_proteins[order(-hub_proteins$degree), ]
-      hub_proteins <- head(hub_proteins, 20)
-      
-      print(paste("  • Identified", nrow(hub_proteins), "hub proteins"))
-      
-      # Prepare visualization data
-      all_genes <- unique(c(interactions$protein1, interactions$protein2))
-      
-      nodes <- data.frame(
-        id = all_genes,
-        label = all_genes,
-        value = degrees[all_genes],
-        title = paste0("<b>", all_genes, "</b><br>Degree: ", degrees[all_genes]),
-        stringsAsFactors = FALSE
-      )
-      
-      edges <- data.frame(
-        from = interactions$protein1,
-        to = interactions$protein2,
-        value = interactions$score,
-        title = paste0("Score: ", round(interactions$score, 3)),
-        stringsAsFactors = FALSE
-      )
-      
-      # Summary
-      summary <- list(
-        total_nodes = igraph::vcount(g),
-        total_edges = igraph::ecount(g),
-        network_density = igraph::edge_density(g),
-        avg_degree = mean(degrees),
-        max_degree = max(degrees)
-      )
-      
-      print("✅ PPI analysis completed successfully!")
-      print(paste("  • Nodes:", summary$total_nodes))
-      print(paste("  • Edges:", summary$total_edges))
-      
-      return(list(
-        ppi_interactions = interactions,
-        hub_proteins = hub_proteins,
-        network_data = list(nodes = nodes, edges = edges),
-        summary = summary,
-        analysis_params = list(
-          n_input_genes = length(gene_list),
-          n_proteins = igraph::vcount(g),
-          confidence_score = confidence_score,
-          database = "STRING"
-        )
-      ))
-      
-    }, error = function(e) {
-      print(paste("❌ STRING API error:", e$message))
-      print(paste("   Error class:", class(e)))
-      traceback()
-      return(create_empty_ppi_result(gene_list, confidence_score))
-    })
-  }
   
   # Helper function to create empty result structure
   create_empty_ppi_result <- function(gene_list, confidence_score) {
@@ -49070,22 +47991,6 @@ shinyjs::runjs("
     cleanup_temp_dir(isolated_tmp_dir)
   })
   
-  output$upload_status <- renderUI({
-    if (is.null(fastq_uploads())) {
-      div(class = "status-indicator status-ready", "Ready to upload")
-    } else {
-      file_count <- nrow(fastq_uploads())
-      total_size <- round(sum(fastq_uploads()$size, na.rm = TRUE) / (1024^2), 1)  # MB
-
-      if (total_size > 3072) {  # 3GB in MB
-        div(class = "status-indicator status-error",
-            paste("⚠️", file_count, "files (", total_size, "MB) - Exceeds 3GB limit"))
-      } else {
-        div(class = "status-indicator status-complete",
-            paste("✅", file_count, "files (", total_size, "MB)"))
-      }
-    }
-  })
   
   # QC Summary UI
   output$qc_summary_ui <- renderUI({
@@ -60718,6 +59623,29 @@ document.addEventListener("DOMContentLoaded", function() {
   
   # --- REVISED detect_id_type function ---
   
+  # Enrichment background: every gene tested (DE table or expression matrix) as symbols.
+  # NULL when there is no tested-gene list (a pasted gene list), so the library genes are used.
+  tx_bg_symbols <- function(ids, organism = "human") {
+    ids <- unique(as.character(ids)); ids <- ids[!is.na(ids) & nzchar(ids)]
+    if (length(ids) < 50) return(NULL)
+    if (mean(grepl("^(ENS[A-Z]*G[0-9]+(\\.[0-9]+)?|[0-9]+)$", ids)) > 0.5) {
+      # Ensembl / Entrez IDs -> symbols with the local annotation package only (no web lookups)
+      db <- switch(tolower(as.character(organism)[1]), human = "org.Hs.eg.db", mouse = "org.Mm.eg.db", rat = "org.Rn.eg.db", NULL)
+      if (is.null(db) || !requireNamespace(db, quietly = TRUE)) return(NULL)
+      ids <- sub("\\.[0-9]+$", "", ids)
+      kt <- if (mean(grepl("^ENS", ids)) > 0.5) "ENSEMBL" else "ENTREZID"
+      sym <- tryCatch(unname(suppressMessages(AnnotationDbi::mapIds(getExportedValue(db, db), keys = ids, keytype = kt,
+                                                                      column = "SYMBOL", multiVals = "first"))),
+                      error = function(e) NULL)
+    } else {
+      sym <- ids
+    }
+    sym <- unique(sym[!is.na(sym) & nzchar(sym)])
+    if (length(sym) < 50) return(NULL)
+    message("Enrichment background: ", length(sym), " tested genes")
+    sym
+  }
+
   detect_id_type <- function(genes) {
     genes_clean <- gsub("\\.[0-9]*$", "", genes)  # Strip versions if present
     types <- sapply(genes_clean, function(gene) {
@@ -72780,7 +71708,8 @@ document.addEventListener("DOMContentLoaded", function() {
                                          tf_database = "dorothea", confidence_level = 0.6,
                                          min_tf_edges = 2, calculate_activities = TRUE,
                                          run_enrichment = TRUE, check_druggability = TRUE,
-                                         max_master_regulators = 100, filter_deg_tfs_only = FALSE) {
+                                         max_master_regulators = 100, filter_deg_tfs_only = FALSE,
+                                         background_genes = NULL) {
     
     print("=== STARTING GRN ANALYSIS (CORRECTED) ===")
     print(paste("🚀 Organism:", organism))
@@ -72935,6 +71864,12 @@ document.addEventListener("DOMContentLoaded", function() {
         
         print(paste("   Before: TFs =", original_tf_count, ", Edges =", original_edge_count))
         print(paste("   After:  TFs =", length(unique(edges$from)), ", Edges =", nrow(edges)))
+        if (nrow(edges) == 0) {
+          error_msg <- paste0("No transcription factor regulates at least ", min_edges_per_tf, " of your listed genes ",
+                              "(", original_tf_count, " TFs regulate only one each). Lower 'Minimum TF connections' to 1 or add more genes.")
+          print(paste("❌", error_msg))
+          return(list(error = error_msg))
+        }
       } else {
         print(paste("✅ Keeping all TFs (minimum threshold:", min_edges_per_tf, ")"))
       }
@@ -73028,12 +71963,6 @@ document.addEventListener("DOMContentLoaded", function() {
             regulation == "Down" ~ "Repressor",
             length(converted_genes$up_genes) + length(converted_genes$down_genes) == 0 ~ "Direction unknown (no fold changes)",
             TRUE ~ "Mixed Regulator"
-          ),
-          clinical_relevance = label %in% c(
-            # Common druggable TFs - expand this list as needed
-            "ESR1", "AR", "PPARG", "PPARA", "NR3C1", "RARA", "RXRA",
-            "HIF1A", "STAT3", "STAT1", "NFE2L2", "TP53", "MYC", "NFKB1",
-            "RELA", "CREB1", "JUN", "FOS", "EGR1", "SP1", "GATA3"
           )
         ) %>%
         head(max_master_regulators)  # Honour the user-set slider (default 20)
@@ -73049,9 +71978,12 @@ document.addEventListener("DOMContentLoaded", function() {
 
       if (isTRUE(run_enrichment)) {
         print("🛤️ Step 6.5: Running TF pathway enrichment...")
+        # Background: every TF in the regulatory network (the candidates for master regulator)
+        tf_bg <- if ("type" %in% colnames(nodes)) unique(nodes$id[nodes$type == "TF"]) else NULL
         tf_pathway_enrichment <- perform_tf_pathway_enrichment_fixed(
           tf_list = master_regulators$label,
-          organism = organism
+          organism = organism,
+          background = if (length(tf_bg) >= 10) tf_bg else NULL
         )
 
         if ("type" %in% colnames(nodes) && "regulation" %in% colnames(nodes)) {
@@ -73071,7 +72003,8 @@ document.addEventListener("DOMContentLoaded", function() {
 
         target_pathway_enrichment <- perform_target_gene_enrichment_fixed(
           target_genes = target_genes,
-          organism = organism
+          organism = organism,
+          background = if (!is.null(expression_data)) tx_bg_symbols(rownames(expression_data), organism) else background_genes
         )
       } else {
         print("⏭️ Pathway enrichment skipped (run_enrichment = FALSE)")
@@ -84211,7 +83144,7 @@ document.addEventListener("DOMContentLoaded", function() {
   }
   
   # FIXED: Safe enrichment analysis
-  run_safe_enrichment_analysis <- function(all_network_proteins, organism_param) {
+  run_safe_enrichment_analysis <- function(all_network_proteins, organism_param, background = NULL) {
     
     tryCatch({
       
@@ -84231,7 +83164,8 @@ document.addEventListener("DOMContentLoaded", function() {
       }
       databases <- databases[databases %in% TX_ENRICHR_VERIFIED]
       
-      enrichment_results <- tx_enrichr_local(all_network_proteins, databases)
+      enrichment_results <- tx_enrichr_local(all_network_proteins, databases,
+                                             background = if (is.null(background)) NULL else union(background, all_network_proteins))
       
       functional_enrichment <- list()
       for (db in names(enrichment_results)) {
@@ -86408,8 +85342,13 @@ document.addEventListener("DOMContentLoaded", function() {
                                                  incProgress(0.9, detail = "Running functional enrichment analysis...")
                                                  
                                                  if (run_enrichment && require("enrichR", quietly = TRUE)) {
+                                                   tested_ids <- if (!is.null(deg_active) && nrow(deg_active) > 0) {
+                                                     ic <- intersect(c("gene_symbol", "SYMBOL", "gene_id"), colnames(deg_active))[1]
+                                                     if (is.na(ic)) rownames(deg_active) else deg_active[[ic]]
+                                                   } else NULL
                                                    functional_enrichment <- run_safe_enrichment_analysis(
-                                                     all_network_proteins, organism_param
+                                                     all_network_proteins, organism_param,
+                                                     background = tx_bg_symbols(tested_ids, organism_param)
                                                    )
                                                    
                                                    enrichment_count <- length(functional_enrichment)
@@ -89825,7 +88764,7 @@ document.addEventListener("DOMContentLoaded", function() {
     })
   }
   
-  perform_target_gene_enrichment_fixed <- function(target_genes, organism = "human") {
+  perform_target_gene_enrichment_fixed <- function(target_genes, organism = "human", background = NULL) {
     
     print("🎯 Starting target gene enrichment analysis...")
     print(paste("Organism:", organism))
@@ -89926,7 +88865,8 @@ document.addEventListener("DOMContentLoaded", function() {
           # Query single database
           single_result <- tx_enrichr_local(
             genes = target_genes_clean,
-            databases = db
+            databases = db,
+            background = if (is.null(background)) NULL else union(background, target_genes_clean)
           )
           
           if (!is.null(single_result) && 
@@ -91347,7 +90287,7 @@ document.addEventListener("DOMContentLoaded", function() {
   #   })
   # }
   
-  perform_tf_pathway_enrichment_fixed <- function(tf_list, organism = "human") {
+  perform_tf_pathway_enrichment_fixed <- function(tf_list, organism = "human", background = NULL) {
     
     print("🛤️ Starting TF pathway enrichment analysis...")
     print(paste("Organism:", organism))
@@ -91447,7 +90387,8 @@ document.addEventListener("DOMContentLoaded", function() {
           # Query single database
           single_result <- tx_enrichr_local(
             genes = tf_list_clean,
-            databases = db
+            databases = db,
+            background = if (is.null(background)) NULL else union(background, tf_list_clean)
           )
           
           if (!is.null(single_result) && 
@@ -95587,32 +94528,6 @@ document.addEventListener("DOMContentLoaded", function() {
     }
   })
   
-  # Enhanced cell composition table
-  output$cell_composition_table <- DT::renderDataTable({
-    req(network_rv$current_results, input$network_analysis_type_systems == "deconv")
-    
-    # Use existing composition table logic
-    result_table <- round(rv$deconv_results * 100, 2)
-    
-    result_table <- cbind(
-      result_table,
-      Mean = rowMeans(result_table),
-      SD = apply(result_table, 1, sd)
-    )
-    
-    DT::datatable(
-      result_table,
-      options = list(
-        pageLength = 15,
-        scrollX = TRUE,
-        dom = 'Bfrtip',
-        buttons = c('copy', 'csv', 'excel')
-      ),
-      extensions = 'Buttons',
-      caption = "Cell Type Proportions (%) per Sample"
-    ) %>%
-      formatRound(columns = 1:ncol(result_table), digits = 2)
-  })
   
   # Download handlers for network data
   output$download_drug_interactions <- downloadHandler(
@@ -100708,14 +99623,7 @@ document.addEventListener("DOMContentLoaded", function() {
   
   
   
-  # ============================================================================
-  # 12. ADDITIONAL MOCK DATA FUNCTIONS (FOR TESTING)
-  # ============================================================================
   
-  #' Create mock PPI data for testing when STRING API is unavailable
-  create_mock_ppi_data <- function(gene_symbols, n_interactions = 50) {
-    stop("Protein-protein interaction data (STRING) could not be retrieved, so no network was built. Please try again later. TransXplorer never substitutes simulated data.")
-  }
   
   create_empty_ppi_results <- function() {
     list(
